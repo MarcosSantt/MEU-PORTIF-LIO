@@ -298,24 +298,6 @@ dialog::backdrop {
   cursor: pointer;
   animation: intro-sai 0.75s cubic-bezier(0.7, 0, 0.84, 0) calc(3.15s + var(--voo)) both;
 }
-/* Marcos e o robozinho na abertura: posição, tamanho e pose vêm do JS (Intro.jsx) */
-.intro-ator {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 3;
-  pointer-events: none;
-  transform-origin: 50% 100%;
-  will-change: transform;
-  filter: drop-shadow(0 8px 10px rgb(0 0 0 / 0.35));
-}
-.intro-heroi {
-  width: 230px;
-}
-.intro-robo {
-  width: 90px;
-  transform-origin: 50% 50%;
-}
 /* Faixas de cinema (letterbox) que entram no começo e saem junto com a abertura */
 .intro::before,
 .intro::after {
