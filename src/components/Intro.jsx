@@ -233,9 +233,9 @@ const CAMADAS_RAIO = {
 }
 
 // Desenha o raio como traços contínuos (sem emendas), camada por camada
-function desenharRaio(ctx, partes, cores, forca = 1, rnd = Math.random) {
+function desenharRaio(ctx, partes, cores, forca = 1, rnd = Math.random, tabela = CAMADAS_RAIO) {
   if (forca <= 0) return
-  const camadas = CAMADAS_RAIO[cores.aditivo ? 'escuro' : 'claro']
+  const camadas = tabela[cores.aditivo ? 'escuro' : 'claro']
   const tremor = 0.8 + rnd() * 0.2 // tremeluz a cada estalo
   ctx.save()
   if (cores.aditivo) ctx.globalCompositeOperation = 'lighter'
@@ -255,6 +255,40 @@ function desenharRaio(ctx, partes, cores, forca = 1, rnd = Math.random) {
     }
   }
   ctx.restore()
+}
+
+// Camadas do raio grosso principal: miolo branco largo e borda azul-clara, como uma
+// descarga forte (o raio fino usa CAMADAS_RAIO, com miolo bem fino)
+const CAMADAS_GROSSO = {
+  escuro: [
+    { k: 2.3, cor: 'halo', a: 0.07 },
+    { k: 1.6, cor: 'halo', a: 0.14 },
+    { k: 1.0, cor: 'borda', a: 0.95 },
+    { k: 0.55, cor: 'nucleo', a: 1 },
+  ],
+  claro: [
+    { k: 2.1, cor: 'halo', a: 0.1 },
+    { k: 1.12, cor: 'contorno', a: 1 },
+    { k: 0.95, cor: 'borda', a: 1 },
+    { k: 0.5, cor: 'nucleo', a: 1 },
+  ],
+}
+
+// Descarga grossa de a até b: um raio principal largo em zigue-zague, com galhos, e dois
+// raios finos trançados em volta dele. alcance (0..1) corta tudo no meio do caminho.
+// Devolve o caminho do raio principal (para soltar faíscas dele)
+function desenharDescarga(ctx, a, b, largura, rnd, alcance, cores, forca) {
+  if (forca <= 0 || alcance <= 0) return null
+  const principal = zigueZague(a, b, largura, rnd, alcance, 4)
+  // Galhos do principal: mais finos que ele, mas ainda grossos
+  for (const parte of principal.slice(1)) parte.w = largura * 0.26
+  // Raios finos trançados: mesma origem e destino, formato próprio, saindo um pouco acima e abaixo
+  for (const lado of [-1, 1]) {
+    const de = [a[0], a[1] + lado * largura * 0.9]
+    desenharRaio(ctx, zigueZague(de, b, largura * 0.32, rnd, alcance, 2), cores, forca * 0.9, rnd)
+  }
+  desenharRaio(ctx, principal, cores, forca, rnd, CAMADAS_GROSSO)
+  return principal[0].pts
 }
 
 // Clarão redondo onde o raio toca o símbolo
@@ -330,17 +364,14 @@ function useRaios(atras, frente, lente, cena) {
 
     const escuro = document.documentElement.dataset.theme === 'dark'
     const cores = escuro ? CORES.escuro : CORES.claro
-    const total = w < 700 ? 5 : 7
+    const total = w < 700 ? 6 : 8
     const grossura = Math.max(8, Math.min(14, Math.min(w, h) / 60))
-
-    // Cada raio nasce fora da tela, numa direção em volta do centro
-    const raios = Array.from({ length: total }, (_, i) => ({
-      angulo: (i / total) * Math.PI * 2 + 0.35 + (Math.random() - 0.5) * 0.35,
-      semente: Math.floor(Math.random() * 1e6),
-      atraso: Math.random() * 0.25,
-      grossura: grossura * (0.8 + Math.random() * 0.4),
-      frente: i % 2 === 0, // metade passa por cima do símbolo, metade por trás
-          }))
+    // Uma descarga grossa vinda do lado direito da tela, como se alguém fora de cena
+    // estivesse carregando a logo com toda a força
+    const larguraFeixe = Math.max(20, Math.min(64, Math.min(w, h) * 0.065))
+    const sementeFeixe = Math.floor(Math.random() * 1e6)
+    // Sementes da descarga (raios curtos que saem da logo depois do disparo)
+    const raios = Array.from({ length: total }, () => ({ semente: Math.floor(Math.random() * 1e6) }))
 
     // Distância do centro até fora da borda da tela, na direção do ângulo
     function foraDaTela(angulo, margem) {
@@ -356,29 +387,40 @@ function useRaios(atras, frente, lente, cena) {
       const estalo = Math.floor(t * 22) // o formato dos raios muda ~22 vezes por segundo
       // Carga: cresce enquanto o símbolo gira e explode no impulso
       const carga = t < L.agarra ? 0.8 : t < L.giraFim ? 0.85 + 0.15 * Math.sin(t * 30) ** 2 : t < L.solta ? 1.35 : 0
-      // Redemoinho: as bases giram junto com o símbolo (como antes, para os raios não se cruzarem)
-      const giroDesde = (pose(Math.min(Math.max(t, L.agarra), L.solta)).c - pose(L.agarra).c) * GRAU
       const pontas = []
 
       if (t < L.solta) {
-        for (const r of raios) {
-          const rnd = sorteio(r.semente + estalo * 97)
-          const local = r.angulo - pose(L.agarra).c * GRAU
-          const alvo = noAnel(local)
-          const base = foraDaTela(r.angulo + giroDesde * 0.9, 40)
-          // Ato 1: o raio "viaja" da borda até o símbolo
-          const alcance = t < L.agarra ? saida(limitar((t - r.atraso) / (L.agarra - r.atraso - 0.1))) : 1
-          if (alcance <= 0) continue
-          const ctx = r.frente ? ctxF : ctxA
-          desenharRaio(ctx, zigueZague(base, alvo, r.grossura, rnd, alcance, 2 + Math.floor(rnd() * 2)), cores, carga, rnd)
-          if (alcance >= 1) pontas.push({ alvo, local, rnd })
+        const rnd = sorteio(sementeFeixe + estalo * 97)
+        // Ponto do anel virado para a direita (compensa o giro do símbolo, então a descarga
+        // continua acertando o lado de onde vem enquanto ele gira)
+        const local = -p.c * GRAU
+        const alvo = noAnel(local)
+        const base = foraDaTela(0, 60)
+        // Ato 1: a descarga "viaja" da borda até a logo
+        const alcance = t < L.agarra ? saida(limitar(t / (L.agarra - 0.1))) : 1
+        // A largura cresce na entrada e pulsa com a carga
+        const larguraAgora = larguraFeixe * (0.55 + 0.45 * limitar(t / L.agarra))
+        const caminho = desenharDescarga(ctxF, base, alvo, larguraAgora, rnd, alcance, cores, carga)
+        // Faíscas finas soltando da descarga (textura de energia)
+        if (caminho && caminho.length > 4) {
+          const nFaiscas = w < 700 ? 3 : 5
+          for (let i = 0; i < nFaiscas; i++) {
+            const j = Math.floor(rnd() * (caminho.length - 2))
+            const [px, py] = caminho[j]
+            const lado = rnd() < 0.5 ? 1 : -1
+            const comp = larguraAgora * (0.8 + rnd() * 1.4)
+            const ang = lado * (Math.PI / 2) + (rnd() - 0.5) * 1.2
+            const ate = [px + Math.cos(ang) * comp - comp * 0.3, py + Math.sin(ang) * comp]
+            desenharRaio(ctxF, zigueZague([px, py], ate, grossura * 0.45, rnd, 1, 1), cores, carga * 0.8, rnd)
+          }
         }
+        if (alcance >= 1) pontas.push({ alvo, local, rnd })
         // Arcos que correm pelo anel enquanto o símbolo está "carregado"
         for (const { alvo, local, rnd } of pontas) {
           const sentido = rnd() < 0.5 ? 1 : -1
           const fim = noAnel(local + sentido * (0.5 + rnd() * 0.7))
           desenharRaio(ctxF, zigueZague(alvo, fim, grossura * 0.45, rnd, 1, 0), cores, carga * 0.9, rnd)
-          faisca(ctxF, alvo[0], alvo[1], grossura * 3.2 * carga, cores, 0.9)
+          faisca(ctxF, alvo[0], alvo[1], larguraFeixe * 1.4 * carga, cores, 0.9)
         }
       } else if (t < L.recolhe) {
         // Descarga: raios curtos saindo do símbolo para fora, sumindo rápido
@@ -527,7 +569,13 @@ function useRaios(atras, frente, lente, cena) {
       const tempo = Number.isNaN(congelado) ? (agora - inicio) / 1000 : congelado
       medir()
       const t = tempo - VOO // tempo dos 4 atos (negativo durante o voo)
-      const p = t < 0 ? poseVoo(tempo, w, h) : pose(t)
+      const p = t < 0 ? poseVoo(tempo, w, h) : { ...pose(t) }
+      // Enquanto recebe a carga, a logo treme com a força dos raios
+      if (t >= 0 && t < LINHA_DO_TEMPO.solta) {
+        const forca = t < LINHA_DO_TEMPO.agarra ? t / LINHA_DO_TEMPO.agarra : 1
+        p.x = (Math.random() - 0.5) * 6 * forca
+        p.y = (Math.random() - 0.5) * 6 * forca
+      }
       giro.style.transform = `translate3d(${p.x || 0}px, ${p.y || 0}px, ${p.z}px) rotateX(${p.a}deg) rotateY(${p.b}deg) rotateZ(${p.c}deg)`
 
       ctxA.clearRect(0, 0, w, h)
