@@ -269,10 +269,10 @@ dialog::backdrop {
 
 /* ---------------------------------------------------------------------------
    Abertura com a logo (ver components/Intro.jsx), ~3,9s
-   0.00–0.85s  tentáculos saem das bordas e agarram o símbolo lá no fundo
+   0.00–0.85s  raios saem das bordas e atingem o símbolo lá no fundo
    0.85–2.00s  giram o símbolo trazendo-o para perto; ele se desenha
    2.00–2.36s  impulso e arremesso contra a tela (impacto + onda de choque)
-   2.36–3.15s  tentáculos recolhem, assinatura aparece
+   2.36–3.15s  raios se dissipam, assinatura aparece
    3.15–3.90s  a câmera atravessa o símbolo e o site aparece por trás
    O giro do símbolo (transform de .intro-giro) é calculado no JS.
    --------------------------------------------------------------------------- */

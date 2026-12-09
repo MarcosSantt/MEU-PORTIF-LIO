@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
 // Abertura com a logo, em 4 atos (tempos em segundos, ver LINHA_DO_TEMPO):
-//  1. tentáculos saem das bordas da tela e agarram o símbolo lá no fundo
-//  2. seguram e giram o símbolo, trazendo-o para perto enquanto ele se desenha
-//  3. tomam impulso e arremessam o símbolo contra a tela (impacto + onda de choque)
-//  4. recolhem para fora da tela, a assinatura aparece e a câmera atravessa o símbolo
+//  1. raios elétricos saem das bordas da tela e atingem o símbolo lá no fundo
+//  2. o símbolo, eletrificado, gira e vem para perto enquanto se desenha (arcos no anel)
+//  3. carga máxima e o símbolo é disparado contra a tela (descarga, clarão e onda de choque)
+//  4. os raios se dissipam, a assinatura aparece e a câmera atravessa o símbolo
 // O giro do símbolo é calculado aqui em JS (e não em CSS) para que a ponta de cada
-// tentáculo acompanhe exatamente o anel do símbolo em perspectiva.
+// raio acompanhe exatamente o anel do símbolo em perspectiva.
 // Só roda quando o index.html marca <html data-intro> (sempre que a página carrega,
 // exceto com movimento reduzido).
 const DURACAO = 3900
@@ -14,16 +14,17 @@ const CAMADAS = 10 // espessura do símbolo (fatias empilhadas no eixo Z)
 const PERSPECTIVA = 900 // igual ao perspective de .intro-lente
 
 const LINHA_DO_TEMPO = {
-  agarra: 0.85, // pontas chegam no símbolo
+  agarra: 0.85, // raios atingem o símbolo
   giraFim: 2.0, // fim do giro segurando
-  solta: 2.14, // fim do impulso: arremesso
+  solta: 2.14, // fim do impulso: disparo
   impacto: 2.36, // símbolo bate na tela
-  recolhe: 2.75, // tentáculos já fora da tela
+  recolhe: 2.75, // descarga dissipada
 }
 
+// Raio: núcleo branco, borda ciano, contorno azul-escuro e halo de luz
 const CORES = {
-  escuro: { sombra: [4, 8, 20], corpoBase: [10, 22, 52], corpoPonta: [37, 99, 235], brilho: [147, 197, 253], ventosa: [96, 165, 250], onda: [96, 165, 250] },
-  claro: { sombra: [6, 8, 12], corpoBase: [15, 17, 21], corpoPonta: [29, 78, 216], brilho: [147, 197, 253], ventosa: [96, 165, 250], onda: [37, 99, 235] },
+  escuro: { nucleo: [255, 255, 255], borda: [125, 211, 252], contorno: [12, 30, 78], halo: [56, 189, 248], onda: [96, 165, 250] },
+  claro: { nucleo: [255, 255, 255], borda: [56, 189, 248], contorno: [15, 23, 60], halo: [37, 99, 235], onda: [37, 99, 235] },
 }
 
 const limitar = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
@@ -31,7 +32,6 @@ const misturar = (a, b, k) => a + (b - a) * k
 const saida = (k) => 1 - (1 - k) ** 3
 const entraESai = (k) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
 const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`
-const misturarCor = (a, b, k) => a.map((v, i) => Math.round(misturar(v, b[i], k)))
 const GRAU = Math.PI / 180
 
 // Pose do símbolo no tempo t: profundidade (z, px) e rotações (graus)
@@ -83,81 +83,97 @@ function Simbolo({ desenhar = false }) {
   )
 }
 
-// Desenha um tentáculo como um tubo afinando: contorno escuro, corpo em degradê,
-// faixa de luz no dorso e ventosas na barriga. pts = [{x, y, w, s}] (s de 0 a 1)
-function desenharTentaculo(ctx, pts, cores) {
-  const n = pts.length
-  if (n < 2) return
-  const normais = pts.map((p, i) => {
-    const a = pts[Math.max(0, i - 1)]
-    const b = pts[Math.min(n - 1, i + 1)]
-    const dx = b.x - a.x
-    const dy = b.y - a.y
-    const d = Math.hypot(dx, dy) || 1
-    return [-dy / d, dx / d]
-  })
-  ctx.lineCap = 'round'
-
-  // Contorno (sombra)
-  ctx.strokeStyle = rgb(cores.sombra)
-  for (let i = 1; i < n; i++) {
-    ctx.lineWidth = pts[i].w + 3
-    ctx.beginPath()
-    ctx.moveTo(pts[i - 1].x, pts[i - 1].y)
-    ctx.lineTo(pts[i].x, pts[i].y)
-    ctx.stroke()
-  }
-  // Corpo: escuro na base, azul da marca na ponta
-  for (let i = 1; i < n; i++) {
-    ctx.strokeStyle = rgb(misturarCor(cores.corpoBase, cores.corpoPonta, pts[i].s ** 1.4))
-    ctx.lineWidth = pts[i].w
-    ctx.beginPath()
-    ctx.moveTo(pts[i - 1].x, pts[i - 1].y)
-    ctx.lineTo(pts[i].x, pts[i].y)
-    ctx.stroke()
-  }
-  // Volume: faixa escura na barriga e faixa de luz no dorso (luz vindo de cima)
-  const faixa = (lado, largura, cor, alfa) => {
-    ctx.strokeStyle = `rgba(${cor[0]},${cor[1]},${cor[2]},${alfa})`
-    ctx.lineCap = 'butt'
-    for (let i = 1; i < n; i++) {
-      const p0 = pts[i - 1]
-      const p1 = pts[i]
-      const sinal = normais[i][1] < 0 ? 1 : -1 // escolhe o lado virado para cima
-      const o0 = p0.w * lado * sinal
-      const o1 = p1.w * lado * sinal
-      ctx.lineWidth = p1.w * largura
-      ctx.beginPath()
-      ctx.moveTo(p0.x + normais[i - 1][0] * o0, p0.y + normais[i - 1][1] * o0)
-      ctx.lineTo(p1.x + normais[i][0] * o1, p1.y + normais[i][1] * o1)
-      ctx.stroke()
-    }
-    ctx.lineCap = 'round'
-  }
-  faixa(-0.3, 0.3, cores.sombra, 0.45)
-  faixa(0.22, 0.22, cores.brilho, 0.55)
-  faixa(0.3, 0.07, [255, 255, 255], 0.7)
-
-  // Ventosas na barriga
-  for (let i = 4; i < n - 2; i += 3) {
-    const p = pts[i]
-    if (p.s < 0.3 || p.w < 5) continue
-    const sinal = normais[i][1] < 0 ? -1 : 1
-    const vx = p.x + normais[i][0] * p.w * 0.34 * sinal
-    const vy = p.y + normais[i][1] * p.w * 0.34 * sinal
-    const r = p.w * 0.17
-    ctx.fillStyle = rgb(cores.sombra)
-    ctx.beginPath()
-    ctx.arc(vx, vy, r * 1.25, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = `rgba(${cores.ventosa[0]},${cores.ventosa[1]},${cores.ventosa[2]},0.85)`
-    ctx.beginPath()
-    ctx.arc(vx, vy, r, 0, Math.PI * 2)
-    ctx.fill()
+// Gerador pseudoaleatório com semente: o mesmo raio mantém o formato por alguns
+// milissegundos e depois "estala" para um formato novo (o tremeluzir da eletricidade)
+function sorteio(semente) {
+  let x = Math.floor(semente) * 2654435761 >>> 0
+  return () => {
+    x = (x + 0x6d2b79f5) >>> 0
+    let r = Math.imul(x ^ (x >>> 15), 1 | x)
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296
   }
 }
 
-function useTentaculos(atras, frente, lente, cena) {
+// Caminho em zigue-zague de a até b, com galhos. alcance (0..1) corta o raio no meio do
+// caminho (o raio "viajando" até o alvo). Devolve [{pts, w}] (tronco + galhos)
+function zigueZague(a, b, largura, rnd, alcance = 1, nGalhos = 2) {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const comp = Math.hypot(dx, dy) || 1
+  const [nx, ny] = [-dy / comp, dx / comp]
+  const passos = Math.max(6, Math.round(comp / 38))
+  const amp = Math.min(70, comp * 0.09)
+  const tronco = [a]
+  const fim = Math.max(1, Math.round(passos * alcance))
+  for (let i = 1; i <= fim; i++) {
+    const u = i / passos
+    const desvio = i === passos ? 0 : (rnd() - 0.5) * 2 * amp * Math.sin(Math.PI * u) ** 0.5
+    tronco.push([a[0] + dx * u + nx * desvio, a[1] + dy * u + ny * desvio])
+  }
+  const partes = [{ pts: tronco, w: largura }]
+  // Galhos: saem de pontos do tronco num ângulo aberto e afinam
+  for (let g = 0; g < nGalhos && tronco.length > 3; g++) {
+    const i = 1 + Math.floor(rnd() * (tronco.length - 2))
+    const [ox, oy] = tronco[i]
+    const lado = rnd() < 0.5 ? 1 : -1
+    const ang = Math.atan2(dy, dx) + lado * (0.5 + rnd() * 0.6)
+    const tam = comp * (0.08 + rnd() * 0.14)
+    const galho = [[ox, oy]]
+    const n = 3 + Math.floor(rnd() * 2)
+    for (let j = 1; j <= n; j++) {
+      const v = j / n
+      const d = (rnd() - 0.5) * tam * 0.35
+      galho.push([ox + Math.cos(ang) * tam * v - Math.sin(ang) * d, oy + Math.sin(ang) * tam * v + Math.cos(ang) * d])
+    }
+    partes.push({ pts: galho, w: largura * 0.5 })
+  }
+  return partes
+}
+
+// Desenha um raio no estilo cartoon: halo de luz, contorno escuro, borda ciano e núcleo branco.
+// Cada segmento muda de grossura, o que dá o aspecto de "chama elétrica" desenhada à mão
+function desenharRaio(ctx, partes, cores, forca = 1, rnd = Math.random) {
+  if (forca <= 0) return
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const camadas = [
+    { cor: `rgba(${cores.halo[0]},${cores.halo[1]},${cores.halo[2]},${0.18 * forca})`, k: 3.2, extra: 10 },
+    { cor: rgb(cores.contorno), k: 1, extra: 5 },
+    { cor: rgb(cores.borda), k: 1, extra: 2 },
+    { cor: rgb(cores.nucleo), k: 0.45, extra: 0 },
+  ]
+  // Mesma variação de grossura em todas as camadas
+  const larguras = partes.map((p) => p.pts.map(() => p.w * forca * (0.55 + rnd() * 0.9)))
+  for (const c of camadas) {
+    ctx.strokeStyle = c.cor
+    partes.forEach((p, pi) => {
+      for (let i = 1; i < p.pts.length; i++) {
+        const afina = 1 - (i / p.pts.length) * 0.35
+        ctx.lineWidth = Math.max(1, larguras[pi][i] * afina * c.k + c.extra * forca)
+        ctx.beginPath()
+        ctx.moveTo(p.pts[i - 1][0], p.pts[i - 1][1])
+        ctx.lineTo(p.pts[i][0], p.pts[i][1])
+        ctx.stroke()
+      }
+    })
+  }
+}
+
+// Clarão redondo onde o raio toca o símbolo
+function faisca(ctx, x, y, r, cores, forca) {
+  if (forca <= 0 || r <= 0) return
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+  g.addColorStop(0, `rgba(255,255,255,${0.95 * forca})`)
+  g.addColorStop(0.35, `rgba(${cores.borda[0]},${cores.borda[1]},${cores.borda[2]},${0.6 * forca})`)
+  g.addColorStop(1, `rgba(${cores.halo[0]},${cores.halo[1]},${cores.halo[2]},0)`)
+  ctx.fillStyle = g
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function useRaios(atras, frente, lente, cena) {
   useEffect(() => {
     const telas = [atras.current, frente.current]
     const [ctxA, ctxF] = telas.map((c) => c.getContext('2d'))
@@ -170,7 +186,7 @@ function useTentaculos(atras, frente, lente, cena) {
 
     // Mede a tela e a posição do símbolo. Roda a cada quadro: no celular a barra de endereço
     // aparece e some e muda a altura da tela no meio da abertura (nem sempre com evento de
-    // resize), e os tentáculos precisam continuar mirando onde o símbolo está de fato.
+    // resize), e os raios precisam continuar mirando onde o símbolo está de fato.
     function medir() {
       const largura = telas[0].clientWidth
       const altura = telas[0].clientHeight
@@ -196,21 +212,16 @@ function useTentaculos(atras, frente, lente, cena) {
     const escuro = document.documentElement.dataset.theme === 'dark'
     const cores = escuro ? CORES.escuro : CORES.claro
     const total = w < 700 ? 5 : 7
-    const grossura = Math.max(24, Math.min(64, Math.min(w, h) / 13))
+    const grossura = Math.max(7, Math.min(16, Math.min(w, h) / 55))
 
-    // Cada tentáculo nasce fora da tela, numa direção em volta do centro
-    const tentaculos = Array.from({ length: total }, (_, i) => {
-      const angulo = (i / total) * Math.PI * 2 + 0.35 + (Math.random() - 0.5) * 0.35
-      return {
-        angulo,
-        fase: Math.random() * Math.PI * 2,
-        atraso: Math.random() * 0.15,
-        grossura: grossura * (0.8 + Math.random() * 0.4),
-        enrola: i % 2 ? 1 : -1, // sentido em que a ponta abraça o anel
-        frente: i % 2 === 0, // metade passa por cima do símbolo, metade por trás
-        soltouEm: null,
-      }
-    })
+    // Cada raio nasce fora da tela, numa direção em volta do centro
+    const raios = Array.from({ length: total }, (_, i) => ({
+      angulo: (i / total) * Math.PI * 2 + 0.35 + (Math.random() - 0.5) * 0.35,
+      semente: Math.floor(Math.random() * 1e6),
+      atraso: Math.random() * 0.25,
+      grossura: grossura * (0.8 + Math.random() * 0.4),
+      frente: i % 2 === 0, // metade passa por cima do símbolo, metade por trás
+    }))
 
     // Distância do centro até fora da borda da tela, na direção do ângulo
     function foraDaTela(angulo, margem) {
@@ -220,85 +231,53 @@ function useTentaculos(atras, frente, lente, cena) {
       return [cx + dx * (d + margem), cy + dy * (d + margem)]
     }
 
-    function espinha(tt, t, p) {
-      // Base: entra um pouco na tela durante o ato, sai no fim
-      const recolher = t > L.solta ? saida(limitar((t - L.solta - tt.atraso * 0.5) / (L.recolhe - L.solta - 0.1))) : 0
-      const chegar = saida(limitar(t / 0.5))
-      // Redemoinho: enquanto seguram, as bases giram junto com o símbolo (com um leve atraso,
-      // que curva o corpo), assim os tentáculos não se cruzam por cima da logo
+    function desenharQuadro(t, p) {
+      // Ponto do anel do símbolo (em coordenadas do próprio símbolo, antes do giro)
+      const noAnel = (ang) => projetar(Math.cos(ang) * raio, Math.sin(ang) * raio, p, cx, cy)
+      const estalo = Math.floor(t * 22) // o formato dos raios muda ~22 vezes por segundo
+      // Carga: cresce enquanto o símbolo gira e explode no impulso
+      const carga = t < L.agarra ? 0.8 : t < L.giraFim ? 0.85 + 0.15 * Math.sin(t * 30) ** 2 : t < L.solta ? 1.35 : 0
+      // Redemoinho: as bases giram junto com o símbolo (como antes, para os raios não se cruzarem)
       const giroDesde = (pose(Math.min(Math.max(t, L.agarra), L.solta)).c - pose(L.agarra).c) * GRAU
-      const anguloBase = tt.angulo + giroDesde * 0.9
-      const base = foraDaTela(anguloBase, misturar(140, -30, chegar) + recolher * 900)
+      const pontas = []
 
-      // Ponto de agarre no anel, em coordenadas do próprio símbolo (antes do giro)
-      const local = tt.angulo - pose(L.agarra).c * GRAU
-      const pontoNoAnel = (desvio) => projetar(Math.cos(local + desvio) * raio, Math.sin(local + desvio) * raio, p, cx, cy)
-
-      let ponta
-      let abraco = 0 // 0..1: quanto da ponta está enrolada no anel
-      let onda = 1 // amplitude da ondulação
-      if (t < L.agarra) {
-        const k = saida(limitar((t - tt.atraso) / (L.agarra - tt.atraso)))
-        const alvo = pontoNoAnel(0)
-        const inicio = foraDaTela(tt.angulo, 60)
-        ponta = [misturar(inicio[0], alvo[0], k), misturar(inicio[1], alvo[1], k)]
-        abraco = limitar((k - 0.8) / 0.2)
-        onda = 1.2 - k * 0.6
-      } else if (t < L.solta) {
-        ponta = pontoNoAnel(0)
-        abraco = 1
-        onda = t < L.giraFim ? 0.35 : 0.15 // tensionado enquanto segura
-        tt.soltouEm = ponta
-      } else {
-        // Soltou: chicoteia para fora e recolhe junto com a base
+      if (t < L.solta) {
+        for (const r of raios) {
+          const rnd = sorteio(r.semente + estalo * 97)
+          const local = r.angulo - pose(L.agarra).c * GRAU
+          const alvo = noAnel(local)
+          const base = foraDaTela(r.angulo + giroDesde * 0.9, 40)
+          // Ato 1: o raio "viaja" da borda até o símbolo
+          const alcance = t < L.agarra ? saida(limitar((t - r.atraso) / (L.agarra - r.atraso - 0.1))) : 1
+          if (alcance <= 0) continue
+          const ctx = r.frente ? ctxF : ctxA
+          desenharRaio(ctx, zigueZague(base, alvo, r.grossura, rnd, alcance, 2 + Math.floor(rnd() * 2)), cores, carga, rnd)
+          if (alcance >= 1) pontas.push({ alvo, local, rnd })
+        }
+        // Arcos que correm pelo anel enquanto o símbolo está "carregado"
+        for (const { alvo, local, rnd } of pontas) {
+          const sentido = rnd() < 0.5 ? 1 : -1
+          const fim = noAnel(local + sentido * (0.5 + rnd() * 0.7))
+          desenharRaio(ctxF, zigueZague(alvo, fim, grossura * 0.45, rnd, 1, 0), cores, carga * 0.9, rnd)
+          faisca(ctxF, alvo[0], alvo[1], grossura * 3.2 * carga, cores, 0.9)
+        }
+      } else if (t < L.recolhe) {
+        // Descarga: raios curtos saindo do símbolo para fora, sumindo rápido
         const k = limitar((t - L.solta) / (L.recolhe - L.solta))
-        const de = tt.soltouEm || pontoNoAnel(0)
-        // Solta rápido (sai de cima do símbolo antes do impacto) e recolhe junto com a base
-        const e = saida(limitar(k * 1.6))
-        ponta = [misturar(de[0], base[0], e), misturar(de[1], base[1], e)]
-        abraco = 1 - limitar(k * 10)
-        onda = 2.2 * (1 - k) + 0.3
-      }
-
-      // Corpo: curva cúbica da base à ponta + onda que corre pelo tentáculo
-      const dx = ponta[0] - base[0]
-      const dy = ponta[1] - base[1]
-      const comp = Math.hypot(dx, dy) || 1
-      const [nx, ny] = [-dy / comp, dx / comp]
-      const curva = Math.sin(t * 2.2 + tt.fase) * comp * 0.18
-      const c1 = [base[0] + dx * 0.33 + nx * curva, base[1] + dy * 0.33 + ny * curva]
-      const c2 = [base[0] + dx * 0.7 - nx * curva * 0.8, base[1] + dy * 0.7 - ny * curva * 0.8]
-      const N = 34
-      const fimCorpo = 0.84 // o resto (16%) é a parte que abraça o anel
-      const pts = []
-      for (let i = 0; i <= N; i++) {
-        const u = i / N
-        const m = 1 - u
-        let x = m ** 3 * base[0] + 3 * m * m * u * c1[0] + 3 * m * u * u * c2[0] + u ** 3 * ponta[0]
-        let y = m ** 3 * base[1] + 3 * m * m * u * c1[1] + 3 * m * u * u * c2[1] + u ** 3 * ponta[1]
-        const ond = Math.sin(u * Math.PI * 2.4 - t * 7 + tt.fase) * Math.sin(Math.PI * u) * Math.min(60, comp * 0.08) * onda
-        x += nx * ond
-        y += ny * ond
-        const s = u * fimCorpo
-        pts.push({ x, y, s, w: tt.grossura * (1 - 0.8 * s ** 0.85) })
-      }
-
-      // Ponta enrolada: segue o anel do símbolo a partir do ponto de agarre
-      const abracoPts = []
-      if (abraco > 0) {
-        const M = 12
-        abracoPts.push(pts[pts.length - 1])
-        for (let j = 1; j <= M; j++) {
-          const v = j / M
-          const [x, y] = pontoNoAnel(tt.enrola * v * 1.1 * abraco)
-          const s = fimCorpo + v * (1 - fimCorpo)
-          abracoPts.push({ x, y, s, w: Math.max(2, tt.grossura * (1 - 0.82 * s) * (1 - v * 0.6)) })
+        const forca = 1 - k
+        const n = total + 3
+        for (let i = 0; i < n; i++) {
+          const rnd = sorteio(raios[i % total].semente + i * 13 + estalo * 31)
+          const ang = (i / n) * Math.PI * 2 + rnd() * 0.4
+          const de = noAnel(ang)
+          const dist = raio * (0.6 + saida(k) * 2.2)
+          const ate = [de[0] + Math.cos(ang) * dist, de[1] + Math.sin(ang) * dist]
+          desenharRaio(ctxF, zigueZague(de, ate, grossura * 0.8, rnd, 1, 1), cores, forca, rnd)
         }
       }
-      return { pts, abracoPts }
     }
 
-    // Onda de choque e tremor da tela no impacto
+    // Onda de choque, clarão e tremor da tela no impacto
     function impacto(t) {
       const s = t - L.impacto
       if (s < 0 || s > 0.7) {
@@ -307,6 +286,7 @@ function useTentaculos(atras, frente, lente, cena) {
       }
       const forca = Math.exp(-7 * s) * Math.min(w, h) * 0.018
       cena.current.style.transform = `translate(${(Math.random() - 0.5) * forca}px, ${(Math.random() - 0.5) * forca}px)`
+      faisca(ctxF, cx, cy, raio * (1.4 + s * 4), cores, Math.exp(-9 * s) * 0.7)
       for (let i = 0; i < 2; i++) {
         const k = limitar((s - i * 0.08) / 0.6)
         if (k <= 0) continue
@@ -338,14 +318,7 @@ function useTentaculos(atras, frente, lente, cena) {
 
       ctxA.clearRect(0, 0, w, h)
       ctxF.clearRect(0, 0, w, h)
-      if (t < L.recolhe + 0.2) {
-        for (const tt of tentaculos) {
-          const { pts, abracoPts } = espinha(tt, t, p)
-          desenharTentaculo(tt.frente ? ctxF : ctxA, pts, cores)
-          // A ponta que abraça o anel passa sempre por cima do símbolo
-          if (abracoPts.length) desenharTentaculo(ctxF, abracoPts, cores)
-        }
-      }
+      desenharQuadro(t, p)
       impacto(t)
       if (t < DURACAO / 1000) quadro = requestAnimationFrame(animar)
     }
@@ -369,7 +342,7 @@ function Abertura({ saindo, pular, fim }) {
   const frente = useRef(null)
   const lente = useRef(null)
   const cena = useRef(null)
-  useTentaculos(atras, frente, lente, cena)
+  useRaios(atras, frente, lente, cena)
 
   useEffect(() => {
     const raiz = document.documentElement
