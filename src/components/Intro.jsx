@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import marcosPessoa from '../assets/marcos-pessoa.webp'
+import marcosRobo from '../assets/marcos-robo.webp'
 
 // Abertura com a logo, com cara de cinema. Primeiro o voo (VOO segundos): a logo chega
 // atrasada, entrando rápido pela diagonal, faz a curva e freia derrapando no meio. Depois, 4 atos (tempos em
@@ -325,7 +327,7 @@ function reflexoLente(ctx, x, y, comprimento, cores, forca) {
   ctx.restore()
 }
 
-function useRaios(atras, frente, lente, cena) {
+function useRaios(atras, frente, lente, cena, heroi, robo) {
   useEffect(() => {
     const telas = [atras.current, frente.current]
     const [ctxA, ctxF] = telas.map((c) => c.getContext('2d'))
@@ -555,6 +557,95 @@ function useRaios(atras, frente, lente, cena) {
       if (filtro !== filtroAtual) lente.current.style.filter = filtroAtual = filtro
     }
 
+    // Marcos surfando na logo, em estilo desenho animado: em pé em cima dela durante o voo
+    // (inclina nas curvas, vira de lado quando muda de direção), pula quando ela freia
+    // (agacha antes e estica no pulo), flutua em cima enquanto ela carrega e sai voando
+    // para o canto onde fica acompanhando o site. O traço "treme" 12 vezes por segundo,
+    // como desenho feito à mão, e o robozinho vem atrás com atraso.
+    const ALTURA_IMG = 357 / 460 // proporção da imagem da pessoa
+    let lado = 1
+    let ultimoCentro = null
+    let alturaPulo = 0
+    const posRobo = { x: 0, y: 0, ok: false }
+    function animarHeroi(tempo, t, p) {
+      const el = heroi.current
+      const elRobo = robo.current
+      if (!el || !elRobo) return
+      const escala = PERSPECTIVA / (PERSPECTIVA - p.z)
+      const centro = projetar(0, 0, p, cx, cy)
+      const vx = ultimoCentro ? (centro[0] - ultimoCentro[0]) * 60 : 0
+      ultimoCentro = centro
+      // Tamanho: em pé na logo, um pouco maior que ela
+      let altura = 2 * raio * escala * 1.55
+      let x = centro[0]
+      let y = centro[1] + raio * escala * 0.12 // pés na face de cima da logo
+      let giroZ = 0
+      let esticaX = 1
+      let esticaY = 1 + 0.03 * Math.sin(tempo * 14) // leve "respira" de desenho
+      let opacidade = 1
+      const pulo = CHEGADA + 0.12
+      if (tempo < pulo) {
+        // Surfando: inclina com a curva da logo e vira o corpo para onde vai
+        const alvoLado = vx < -60 ? -1 : vx > 60 ? 1 : lado
+        lado += (alvoLado - lado) * 0.22
+        giroZ = limitar(-(p.b || 0) * 0.7 + vx * 0.012, -25, 25)
+        alturaPulo = altura
+        if (tempo > CHEGADA - 0.05) {
+          // Antecipação: agacha antes de pular
+          const k = limitar((tempo - (CHEGADA - 0.05)) / 0.17)
+          esticaY = 1 - 0.18 * Math.sin(Math.PI * k)
+          esticaX = 1 + 0.12 * Math.sin(Math.PI * k)
+        }
+      } else {
+        // Pula para cima da logo e fica flutuando
+        lado += (1 - lado) * 0.22
+        altura = alturaPulo
+        const subida = limitar((tempo - pulo) / 0.45)
+        const alto = raio * escala * 1.25 + altura * 0.15
+        const arco = saida(subida)
+        y = centro[1] - alto * arco - Math.sin(Math.PI * subida) * altura * 0.25
+        x = centro[0]
+        if (subida < 1) {
+          // Estica subindo e amassa um pouco quando "assenta" no ar
+          esticaY = 1 + 0.16 * Math.sin(Math.PI * Math.min(1, subida * 1.6))
+          esticaX = 1 / esticaY
+        } else {
+          y += Math.sin(tempo * 4) * altura * 0.035
+          giroZ = Math.sin(tempo * 2.3) * 3
+        }
+        // Sai voando para o canto de baixo à direita, onde vai ficar no site
+        const saidaK = limitar((t - 2.95) / 0.5)
+        if (saidaK > 0) {
+          const e = saidaK * saidaK
+          x = misturar(x, w + altura, e)
+          y = misturar(y, h * 0.92, e)
+          giroZ = misturar(giroZ, 25, e)
+          opacidade = 1 - limitar((saidaK - 0.7) / 0.3)
+        }
+      }
+      // Tremidinha de desenho à mão (muda 12x por segundo)
+      const quadroDesenho = Math.floor(tempo * 12)
+      const tr = sorteio(quadroDesenho * 7 + 3)
+      const tremX = (tr() - 0.5) * 1.6
+      const tremY = (tr() - 0.5) * 1.6
+      const tremR = (tr() - 0.5) * 1.2
+      const k = altura / (el.offsetWidth * ALTURA_IMG || 1)
+      el.style.opacity = opacidade
+      el.style.transform = `translate(${x + tremX}px, ${y + tremY}px) translate(-50%, -100%) rotate(${giroZ + tremR}deg) scale(${k * esticaX * lado}, ${k * esticaY})`
+
+      // Robozinho: segue o Marcos com atraso, do lado de trás, flutuando no próprio ritmo
+      const tamRobo = altura * 0.36
+      const alvoX = x + lado * altura * 0.7
+      const alvoY = y - altura * 0.95 + Math.sin(tempo * 5.2) * tamRobo * 0.12
+      if (!posRobo.ok) Object.assign(posRobo, { x: alvoX + 200, y: alvoY - 120, ok: true })
+      posRobo.x += (alvoX - posRobo.x) * 0.1
+      posRobo.y += (alvoY - posRobo.y) * 0.1
+      const kr = tamRobo / (elRobo.offsetWidth * (208 / 200) || 1)
+      const inclRobo = limitar((alvoX - posRobo.x) * 0.15, -20, 20)
+      elRobo.style.opacity = opacidade
+      elRobo.style.transform = `translate(${posRobo.x}px, ${posRobo.y}px) translate(-50%, -50%) rotate(${inclRobo}deg) scale(${kr * lado}, ${kr})`
+    }
+
     const giro = lente.current.firstElementChild
     const inicio = performance.now()
     // Só no servidor de desenvolvimento: ?quadro=1.5 congela a abertura em 1,5s para inspecionar
@@ -586,6 +677,7 @@ function useRaios(atras, frente, lente, cena) {
       if (t >= 0) desenharQuadro(t, p)
       impacto(t)
       desfoque(tempo, p)
+      animarHeroi(tempo, t, p)
       if (tempo < DURACAO / 1000) quadro = requestAnimationFrame(animar)
     }
     quadro = requestAnimationFrame(animar)
@@ -593,7 +685,7 @@ function useRaios(atras, frente, lente, cena) {
     return () => {
       cancelAnimationFrame(quadro)
     }
-  }, [atras, frente, lente, cena])
+  }, [atras, frente, lente, cena, heroi, robo])
 }
 
 export default function Intro() {
@@ -608,7 +700,9 @@ function Abertura({ saindo, pular, fim }) {
   const frente = useRef(null)
   const lente = useRef(null)
   const cena = useRef(null)
-  useRaios(atras, frente, lente, cena)
+  const heroi = useRef(null)
+  const robo = useRef(null)
+  useRaios(atras, frente, lente, cena, heroi, robo)
 
   useEffect(() => {
     const raiz = document.documentElement
@@ -645,6 +739,9 @@ function Abertura({ saindo, pular, fim }) {
           </div>
         </div>
         <canvas ref={frente} className="intro-tela intro-tela-frente" aria-hidden="true" />
+        {/* Marcos surfando em cima da logo e o robozinho atrás dele (posicionados pelo JS) */}
+        <img ref={robo} className="intro-ator intro-robo" src={marcosRobo} alt="" draggable="false" aria-hidden="true" />
+        <img ref={heroi} className="intro-ator intro-heroi" src={marcosPessoa} alt="" draggable="false" aria-hidden="true" />
         <p className="intro-assinatura" aria-hidden="true">
           marcos dev
         </p>
