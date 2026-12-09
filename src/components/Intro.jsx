@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-// Abertura com a logo, em 4 atos (tempos em segundos, ver LINHA_DO_TEMPO):
+// Abertura com a logo, com cara de cinema. Primeiro o voo (VOO segundos): a logo é jogada
+// de trás da câmera como uma moeda em pé, girando de ponta a ponta, e para no meio. Depois, 4 atos (tempos em
+// segundos contados a partir do fim do voo, ver LINHA_DO_TEMPO):
 //  1. raios elétricos saem das bordas da tela e atingem o símbolo lá no fundo
 //  2. o símbolo, eletrificado, gira e vem para perto enquanto se desenha (arcos no anel)
 //  3. carga máxima e o símbolo é disparado contra a tela (descarga, clarão e onda de choque)
@@ -9,7 +11,9 @@ import { useEffect, useRef, useState } from 'react'
 // raio acompanhe exatamente o anel do símbolo em perspectiva.
 // Só roda quando o index.html marca <html data-intro> (sempre que a página carrega,
 // exceto com movimento reduzido).
-const DURACAO = 3900
+const VOO = 2.4 // duração do voo da logo até o meio (igual a --voo no CSS)
+const CHEGADA = 2.05 // quando a logo para no meio (o resto do voo é o balanço da freada)
+const DURACAO = 3900 + VOO * 1000
 const CAMADAS = 10 // espessura do símbolo (fatias empilhadas no eixo Z)
 const PERSPECTIVA = 900 // igual ao perspective de .intro-lente
 
@@ -21,10 +25,10 @@ const LINHA_DO_TEMPO = {
   recolhe: 2.75, // descarga dissipada
 }
 
-// Raio: núcleo branco, borda ciano, contorno azul-escuro e halo de luz
+// Raio: núcleo branco, borda ciano e halo de luz azul
 const CORES = {
-  escuro: { nucleo: [255, 255, 255], borda: [125, 211, 252], contorno: [12, 30, 78], halo: [56, 189, 248], onda: [96, 165, 250] },
-  claro: { nucleo: [255, 255, 255], borda: [56, 189, 248], contorno: [15, 23, 60], halo: [37, 99, 235], onda: [37, 99, 235] },
+  escuro: { aditivo: true, nucleo: [255, 255, 255], borda: [165, 225, 255], contorno: [12, 30, 78], halo: [60, 170, 255], onda: [96, 165, 250] },
+  claro: { aditivo: false, nucleo: [255, 255, 255], borda: [56, 189, 248], contorno: [29, 78, 216], halo: [37, 99, 235], onda: [37, 99, 235] },
 }
 
 const limitar = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
@@ -40,7 +44,7 @@ function pose(t) {
   const balanco = (s) => 25 * Math.sin(s * 3)
   if (t < L.agarra) {
     const k = t / L.agarra
-    return { z: -1700 + 1050 * saida(k), a: 15, b: balanco(t), c: -60 * k }
+    return { z: -900 + 250 * saida(k), a: 15, b: balanco(t), c: -60 * k }
   }
   if (t < L.giraFim) {
     const e = entraESai((t - L.agarra) / (L.giraFim - L.agarra))
@@ -61,7 +65,34 @@ function pose(t) {
   return { z: 250 * mola * Math.cos(14 * s), a: 6 * mola * Math.sin(16 * s), b: 360, c: -1080 }
 }
 
-// Mesma ordem do CSS "translateZ rotateX rotateY rotateZ": gira em Z, Y, X, empurra em Z e projeta
+// Pose durante o voo: a logo é jogada como uma moeda em pé, de trás da câmera. Começa
+// enorme (quase encostando na lente), gira de ponta a ponta (em volta do eixo horizontal)
+// enquanto faz um arco no ar e se afasta, e para em pé no meio da tela. O caminho é
+// calculado em pixels da tela e convertido para o deslocamento 3D que cai naquele ponto.
+// Termina exatamente na pose inicial do ato 1 (centro, z -900, inclinada 15°).
+const GIROS_MOEDA = 4
+function poseVoo(t, w, h) {
+  const k = limitar(t / CHEGADA)
+  const u = 1 - (1 - k) ** 2 // sai rápido da mão e vai perdendo força
+  const z = misturar(720, -900, u)
+  const escala = PERSPECTIVA / (PERSPECTIVA - z)
+  // Arco do arremesso: sai de baixo, sobe e desce até o centro
+  const sx = misturar(0.1, 0, u) * w
+  const sy = misturar(0.38, 0, u) * h - 4 * 0.2 * h * u * (1 - u)
+  // Freada: balança como uma moeda que assenta
+  const s = Math.max(0, t - CHEGADA)
+  const balanco = Math.exp(-7 * s) * Math.sin(17 * s)
+  return {
+    x: sx / escala,
+    y: sy / escala,
+    z,
+    a: 15 + 360 * GIROS_MOEDA * (1 - u) + balanco * 18, // de ponta a ponta
+    b: 14 * Math.sin(t * 5) * (1 - u) + balanco * 6, // leve bamboleio
+    c: -8 * (1 - u),
+  }
+}
+
+// Mesma ordem do CSS "translate3d rotateX rotateY rotateZ": gira em Z, Y, X, desloca e projeta
 function projetar(x, y, p, cx, cy) {
   const [a, b, c] = [p.a * GRAU, p.b * GRAU, p.c * GRAU]
   const x1 = x * Math.cos(c) - y * Math.sin(c)
@@ -71,7 +102,7 @@ function projetar(x, y, p, cx, cy) {
   const y3 = y1 * Math.cos(a) - z2 * Math.sin(a)
   const z3 = y1 * Math.sin(a) + z2 * Math.cos(a)
   const escala = PERSPECTIVA / (PERSPECTIVA - (z3 + p.z))
-  return [cx + x2 * escala, cy + y3 * escala]
+  return [cx + (x2 + (p.x || 0)) * escala, cy + (y3 + (p.y || 0)) * escala]
 }
 
 function Simbolo({ desenhar = false }) {
@@ -95,74 +126,107 @@ function sorteio(semente) {
   }
 }
 
-// Caminho em zigue-zague de a até b, com galhos. alcance (0..1) corta o raio no meio do
-// caminho (o raio "viajando" até o alvo). Devolve [{pts, w}] (tronco + galhos)
-function zigueZague(a, b, largura, rnd, alcance = 1, nGalhos = 2) {
-  const dx = b[0] - a[0]
-  const dy = b[1] - a[1]
-  const comp = Math.hypot(dx, dy) || 1
-  const [nx, ny] = [-dy / comp, dx / comp]
-  const passos = Math.max(6, Math.round(comp / 38))
-  const amp = Math.min(70, comp * 0.09)
-  const tronco = [a]
-  const fim = Math.max(1, Math.round(passos * alcance))
-  for (let i = 1; i <= fim; i++) {
-    const u = i / passos
-    const desvio = i === passos ? 0 : (rnd() - 0.5) * 2 * amp * Math.sin(Math.PI * u) ** 0.5
-    tronco.push([a[0] + dx * u + nx * desvio, a[1] + dy * u + ny * desvio])
-  }
-  const partes = [{ pts: tronco, w: largura }]
-  // Galhos: saem de pontos do tronco num ângulo aberto e afinam
-  for (let g = 0; g < nGalhos && tronco.length > 3; g++) {
-    const i = 1 + Math.floor(rnd() * (tronco.length - 2))
-    const [ox, oy] = tronco[i]
-    const lado = rnd() < 0.5 ? 1 : -1
-    const ang = Math.atan2(dy, dx) + lado * (0.5 + rnd() * 0.6)
-    const tam = comp * (0.08 + rnd() * 0.14)
-    const galho = [[ox, oy]]
-    const n = 3 + Math.floor(rnd() * 2)
-    for (let j = 1; j <= n; j++) {
-      const v = j / n
-      const d = (rnd() - 0.5) * tam * 0.35
-      galho.push([ox + Math.cos(ang) * tam * v - Math.sin(ang) * d, oy + Math.sin(ang) * tam * v + Math.cos(ang) * d])
+// Linha fractal de a até b (deslocamento do ponto médio): cada nível divide os segmentos
+// ao meio e empurra o meio para o lado, com força cada vez menor. Dá o formato natural
+// de raio: grandes desvios + detalhes finos, em vez de um zigue-zague regular
+function fractal(a, b, niveis, rnd, rugosidade = 0.17) {
+  let pts = [a, b]
+  let desloc = Math.hypot(b[0] - a[0], b[1] - a[1]) * rugosidade
+  for (let n = 0; n < niveis; n++) {
+    const novo = [pts[0]]
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i - 1]
+      const [qx, qy] = pts[i]
+      const dx = qx - px
+      const dy = qy - py
+      const len = Math.hypot(dx, dy) || 1
+      const d = (rnd() - 0.5) * 2 * desloc
+      novo.push([(px + qx) / 2 + (-dy / len) * d, (py + qy) / 2 + (dx / len) * d], pts[i])
     }
-    partes.push({ pts: galho, w: largura * 0.5 })
+    pts = novo
+    desloc *= 0.52
+  }
+  return pts
+}
+
+// Raio de a até b com galhos (e galhos dos galhos). alcance (0..1) corta o raio no meio do
+// caminho (o raio "viajando" até o alvo). Devolve [{pts, w, luz}] (tronco + galhos)
+function zigueZague(a, b, largura, rnd, alcance = 1, nGalhos = 2) {
+  const comp = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+  const niveis = comp > 320 ? 7 : comp > 120 ? 6 : 4
+  const pts = fractal(a, b, niveis, rnd)
+  const corte = Math.max(2, Math.ceil(pts.length * alcance))
+  const partes = [{ pts: pts.slice(0, corte), w: largura, luz: 1 }]
+  for (let g = 0; g < nGalhos; g++) {
+    const i = Math.floor((0.12 + rnd() * 0.62) * (pts.length - 1))
+    if (i >= corte - 2) continue
+    const o = pts[i]
+    const adiante = pts[Math.min(pts.length - 1, i + 6)]
+    const ang = Math.atan2(adiante[1] - o[1], adiante[0] - o[0]) + (rnd() < 0.5 ? 1 : -1) * (0.35 + rnd() * 0.5)
+    const tam = comp * (0.12 + rnd() * 0.2) * Math.min(1, (corte - i) / 12)
+    const galho = fractal(o, [o[0] + Math.cos(ang) * tam, o[1] + Math.sin(ang) * tam], niveis - 2, rnd, 0.22)
+    partes.push({ pts: galho, w: largura * 0.5, luz: 0.75 })
+    // Galho do galho
+    if (rnd() < 0.6 && galho.length > 4) {
+      const o2 = galho[Math.floor(galho.length * (0.3 + rnd() * 0.4))]
+      const ang2 = ang + (rnd() < 0.5 ? 1 : -1) * (0.4 + rnd() * 0.5)
+      const tam2 = tam * (0.35 + rnd() * 0.25)
+      partes.push({ pts: fractal(o2, [o2[0] + Math.cos(ang2) * tam2, o2[1] + Math.sin(ang2) * tam2], niveis - 3, rnd, 0.25), w: largura * 0.28, luz: 0.55 })
+    }
   }
   return partes
 }
 
-// Desenha um raio no estilo cartoon: halo de luz, contorno escuro, borda ciano e núcleo branco.
-// Cada segmento muda de grossura, o que dá o aspecto de "chama elétrica" desenhada à mão
+// Camadas de luz de cada raio, de fora para dentro (largura em múltiplos da grossura).
+// No tema escuro as camadas SOMAM luz ("lighter"): onde os raios se cruzam fica mais
+// claro, como eletricidade de verdade. No claro, halo azul e um traço azul firme.
+const CAMADAS_RAIO = {
+  escuro: [
+    { k: 3.4, cor: 'halo', a: 0.045 },
+    { k: 1.9, cor: 'halo', a: 0.09 },
+    { k: 0.95, cor: 'borda', a: 0.3 },
+    { k: 0.42, cor: 'borda', a: 0.85 },
+    { k: 0.17, cor: 'nucleo', a: 1 },
+  ],
+  claro: [
+    { k: 3, cor: 'halo', a: 0.07 },
+    { k: 1.6, cor: 'halo', a: 0.13 },
+    { k: 0.6, cor: 'contorno', a: 0.9 },
+    { k: 0.36, cor: 'borda', a: 1 },
+    { k: 0.15, cor: 'nucleo', a: 1 },
+  ],
+}
+
+// Desenha o raio como traços contínuos (sem emendas), camada por camada
 function desenharRaio(ctx, partes, cores, forca = 1, rnd = Math.random) {
   if (forca <= 0) return
+  const camadas = CAMADAS_RAIO[cores.aditivo ? 'escuro' : 'claro']
+  const tremor = 0.8 + rnd() * 0.2 // tremeluz a cada estalo
+  ctx.save()
+  if (cores.aditivo) ctx.globalCompositeOperation = 'lighter'
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  const camadas = [
-    { cor: `rgba(${cores.halo[0]},${cores.halo[1]},${cores.halo[2]},${0.18 * forca})`, k: 3.2, extra: 10 },
-    { cor: rgb(cores.contorno), k: 1, extra: 5 },
-    { cor: rgb(cores.borda), k: 1, extra: 2 },
-    { cor: rgb(cores.nucleo), k: 0.45, extra: 0 },
-  ]
-  // Mesma variação de grossura em todas as camadas
-  const larguras = partes.map((p) => p.pts.map(() => p.w * forca * (0.55 + rnd() * 0.9)))
   for (const c of camadas) {
-    ctx.strokeStyle = c.cor
-    partes.forEach((p, pi) => {
-      for (let i = 1; i < p.pts.length; i++) {
-        const afina = 1 - (i / p.pts.length) * 0.35
-        ctx.lineWidth = Math.max(1, larguras[pi][i] * afina * c.k + c.extra * forca)
-        ctx.beginPath()
-        ctx.moveTo(p.pts[i - 1][0], p.pts[i - 1][1])
-        ctx.lineTo(p.pts[i][0], p.pts[i][1])
-        ctx.stroke()
-      }
-    })
+    const cor = cores[c.cor]
+    for (const parte of partes) {
+      if (parte.pts.length < 2) continue
+      const alfa = Math.min(1, c.a * parte.luz * tremor * Math.min(1, forca))
+      ctx.strokeStyle = `rgba(${cor[0]},${cor[1]},${cor[2]},${alfa})`
+      ctx.lineWidth = Math.max(0.6, parte.w * c.k * (0.7 + 0.3 * Math.min(1.4, forca)))
+      ctx.beginPath()
+      ctx.moveTo(parte.pts[0][0], parte.pts[0][1])
+      for (let i = 1; i < parte.pts.length; i++) ctx.lineTo(parte.pts[i][0], parte.pts[i][1])
+      ctx.stroke()
+    }
   }
+  ctx.restore()
 }
 
 // Clarão redondo onde o raio toca o símbolo
 function faisca(ctx, x, y, r, cores, forca) {
   if (forca <= 0 || r <= 0) return
+  ctx.save()
+  if (cores.aditivo) ctx.globalCompositeOperation = 'lighter'
   const g = ctx.createRadialGradient(x, y, 0, x, y, r)
   g.addColorStop(0, `rgba(255,255,255,${0.95 * forca})`)
   g.addColorStop(0.35, `rgba(${cores.borda[0]},${cores.borda[1]},${cores.borda[2]},${0.6 * forca})`)
@@ -171,6 +235,25 @@ function faisca(ctx, x, y, r, cores, forca) {
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
+  ctx.restore()
+}
+
+// Reflexo de lente anamórfico: faixa de luz horizontal, como nas câmeras de cinema
+function reflexoLente(ctx, x, y, comprimento, cores, forca) {
+  if (forca <= 0) return
+  ctx.save()
+  if (cores.aditivo) ctx.globalCompositeOperation = 'lighter'
+  ctx.translate(x, y)
+  ctx.scale(1, 0.035)
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, comprimento)
+  g.addColorStop(0, `rgba(255,255,255,${0.9 * forca})`)
+  g.addColorStop(0.15, `rgba(${cores.borda[0]},${cores.borda[1]},${cores.borda[2]},${0.55 * forca})`)
+  g.addColorStop(1, `rgba(${cores.halo[0]},${cores.halo[1]},${cores.halo[2]},0)`)
+  ctx.fillStyle = g
+  ctx.beginPath()
+  ctx.arc(0, 0, comprimento, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
 }
 
 function useRaios(atras, frente, lente, cena) {
@@ -190,7 +273,8 @@ function useRaios(atras, frente, lente, cena) {
     function medir() {
       const largura = telas[0].clientWidth
       const altura = telas[0].clientHeight
-      const dpr = Math.min(devicePixelRatio || 1, 2)
+      // Telas grandes desenham em até 1,5x (já fica nítido e pesa bem menos); celular em até 2x
+      const dpr = Math.min(devicePixelRatio || 1, largura * altura > 600000 ? 1.5 : 2)
       if (largura !== w || altura !== h || telas[0].width !== Math.round(largura * dpr)) {
         w = largura
         h = altura
@@ -212,7 +296,7 @@ function useRaios(atras, frente, lente, cena) {
     const escuro = document.documentElement.dataset.theme === 'dark'
     const cores = escuro ? CORES.escuro : CORES.claro
     const total = w < 700 ? 5 : 7
-    const grossura = Math.max(7, Math.min(16, Math.min(w, h) / 55))
+    const grossura = Math.max(8, Math.min(14, Math.min(w, h) / 60))
 
     // Cada raio nasce fora da tela, numa direção em volta do centro
     const raios = Array.from({ length: total }, (_, i) => ({
@@ -221,7 +305,7 @@ function useRaios(atras, frente, lente, cena) {
       atraso: Math.random() * 0.25,
       grossura: grossura * (0.8 + Math.random() * 0.4),
       frente: i % 2 === 0, // metade passa por cima do símbolo, metade por trás
-    }))
+          }))
 
     // Distância do centro até fora da borda da tela, na direção do ângulo
     function foraDaTela(angulo, margem) {
@@ -277,6 +361,83 @@ function useRaios(atras, frente, lente, cena) {
       }
     }
 
+    // Voo: clarão onde a logo surge, rastro elétrico atrás dela, faíscas e arcos no anel
+    const rastro = []
+    const fagulhas = []
+    let ultimoT = 0
+    function desenharVoo(t, p) {
+      const dt = Math.max(0, Math.min(0.05, t - ultimoT))
+      ultimoT = t
+      const centro = projetar(0, 0, p, cx, cy)
+      const escala = PERSPECTIVA / (PERSPECTIVA - p.z)
+      if (escala < 1.6) rastro.push({ x: centro[0], y: centro[1], t, r: raio * escala })
+      while (rastro.length && t - rastro[0].t > 0.32) rastro.shift()
+
+      // Clarão quando para no meio
+      if (t > CHEGADA - 0.05 && t < CHEGADA + 0.4) {
+        const k = (t - CHEGADA + 0.05) / 0.45
+        reflexoLente(ctxF, centro[0], centro[1], w * 0.45, cores, 0.6 * (1 - k))
+      }
+      // Rastro: faixa que afina e some atrás da logo (some depois que ela para)
+      const sumir = 1 - limitar((t - CHEGADA) / 0.25)
+      if (sumir > 0 && rastro.length > 1) {
+        ctxA.lineCap = 'round'
+        const camadas = [
+          [cores.halo, 0.18, 0.5],
+          [cores.borda, 0.6, 0.22],
+          [cores.nucleo, 0.9, 0.08],
+        ]
+        for (const [cor, alfa, k] of camadas) {
+          for (let i = 1; i < rastro.length; i++) {
+            const idade = 1 - (t - rastro[i].t) / 0.32
+            ctxA.strokeStyle = `rgba(${cor[0]},${cor[1]},${cor[2]},${alfa * idade * sumir})`
+            ctxA.lineWidth = Math.max(1, rastro[i].r * 2 * k * idade)
+            ctxA.beginPath()
+            ctxA.moveTo(rastro[i - 1].x, rastro[i - 1].y)
+            ctxA.lineTo(rastro[i].x, rastro[i].y)
+            ctxA.stroke()
+          }
+        }
+      }
+      // Fagulhas que se soltam enquanto voa
+      if (t < CHEGADA && escala < 2.5) {
+        for (let i = 0; i < 2; i++) {
+          const ang = Math.random() * Math.PI * 2
+          const v = 60 + Math.random() * 160
+          fagulhas.push({ x: centro[0], y: centro[1], vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, vida: 1 })
+        }
+      }
+      ctxF.lineCap = 'round'
+      for (let i = fagulhas.length - 1; i >= 0; i--) {
+        const f = fagulhas[i]
+        f.vida -= dt * 2.4
+        if (f.vida <= 0) {
+          fagulhas.splice(i, 1)
+          continue
+        }
+        f.vy += 260 * dt
+        const x0 = f.x
+        const y0 = f.y
+        f.x += f.vx * dt
+        f.y += f.vy * dt
+        ctxF.strokeStyle = `rgba(${cores.borda[0]},${cores.borda[1]},${cores.borda[2]},${f.vida})`
+        ctxF.lineWidth = 3 * f.vida + 0.5
+        ctxF.beginPath()
+        ctxF.moveTo(x0 - f.vx * 0.02, y0 - f.vy * 0.02)
+        ctxF.lineTo(f.x, f.y)
+        ctxF.stroke()
+      }
+      // Pequenos choques estalando em volta do anel
+      const rnd = sorteio(Math.floor(t * 22) * 53 + 7)
+      const n = t < CHEGADA ? 2 : 1
+      for (let i = 0; i < n; i++) {
+        const ang = rnd() * Math.PI * 2
+        const de = projetar(Math.cos(ang) * raio, Math.sin(ang) * raio, p, cx, cy)
+        const fora = projetar(Math.cos(ang + 0.3) * raio * 1.45, Math.sin(ang + 0.3) * raio * 1.45, p, cx, cy)
+        desenharRaio(ctxF, zigueZague(de, fora, grossura * 0.4 * escala + 1, rnd, 1, 1), cores, 0.8, rnd)
+      }
+    }
+
     // Onda de choque, clarão e tremor da tela no impacto
     function impacto(t) {
       const s = t - L.impacto
@@ -287,6 +448,7 @@ function useRaios(atras, frente, lente, cena) {
       const forca = Math.exp(-7 * s) * Math.min(w, h) * 0.018
       cena.current.style.transform = `translate(${(Math.random() - 0.5) * forca}px, ${(Math.random() - 0.5) * forca}px)`
       faisca(ctxF, cx, cy, raio * (1.4 + s * 4), cores, Math.exp(-9 * s) * 0.7)
+      reflexoLente(ctxF, cx, cy, w * 0.9, cores, Math.exp(-5 * s))
       for (let i = 0; i < 2; i++) {
         const k = limitar((s - i * 0.08) / 0.6)
         if (k <= 0) continue
@@ -296,6 +458,21 @@ function useRaios(atras, frente, lente, cena) {
         ctxF.arc(cx, cy, raio * (1.1 + saida(k) * 5), 0, Math.PI * 2)
         ctxF.stroke()
       }
+    }
+
+    // Desfoque de lente: perto da câmera fica fora de foco
+    let filtroAtual = ''
+    function desfoque(tempo, p) {
+      let px = 0
+      if (tempo < VOO) {
+        const perto = limitar((p.z + 100) / 700) // de z -100 a z 600
+        px = Math.round(perto * 12) // em degraus de 1px: mudar o filtro a cada quadro pesa
+        lente.current.style.opacity = limitar(tempo / 0.12)
+      } else {
+        lente.current.style.opacity = '1'
+      }
+      const filtro = px > 0 ? `blur(${px}px)` : ''
+      if (filtro !== filtroAtual) lente.current.style.filter = filtroAtual = filtro
     }
 
     const giro = lente.current.firstElementChild
@@ -311,16 +488,19 @@ function useRaios(atras, frente, lente, cena) {
     let quadro = 0
     function animar(agora) {
       if (!cena.current) return // a abertura já foi desmontada (pulada)
-      const t = Number.isNaN(congelado) ? (agora - inicio) / 1000 : congelado
+      const tempo = Number.isNaN(congelado) ? (agora - inicio) / 1000 : congelado
       medir()
-      const p = pose(t)
-      giro.style.transform = `translateZ(${p.z}px) rotateX(${p.a}deg) rotateY(${p.b}deg) rotateZ(${p.c}deg)`
+      const t = tempo - VOO // tempo dos 4 atos (negativo durante o voo)
+      const p = t < 0 ? poseVoo(tempo, w, h) : pose(t)
+      giro.style.transform = `translate3d(${p.x || 0}px, ${p.y || 0}px, ${p.z}px) rotateX(${p.a}deg) rotateY(${p.b}deg) rotateZ(${p.c}deg)`
 
       ctxA.clearRect(0, 0, w, h)
       ctxF.clearRect(0, 0, w, h)
-      desenharQuadro(t, p)
+      if (tempo < VOO + 0.3) desenharVoo(tempo, p)
+      if (t >= 0) desenharQuadro(t, p)
       impacto(t)
-      if (t < DURACAO / 1000) quadro = requestAnimationFrame(animar)
+      desfoque(tempo, p)
+      if (tempo < DURACAO / 1000) quadro = requestAnimationFrame(animar)
     }
     quadro = requestAnimationFrame(animar)
 
@@ -383,6 +563,7 @@ function Abertura({ saindo, pular, fim }) {
           marcos dev
         </p>
       </div>
+      <div className="intro-vinheta" aria-hidden="true" />
       <p className="sr-only">Carregando o portfólio de Marcos</p>
     </div>
   )
