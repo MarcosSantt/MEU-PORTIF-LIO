@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-// Abertura com a logo, com cara de cinema. Primeiro o voo (VOO segundos): a logo é jogada
-// de trás da câmera como uma moeda em pé, girando de ponta a ponta, e para no meio. Depois, 4 atos (tempos em
+// Abertura com a logo, com cara de cinema. Primeiro o voo (VOO segundos): a logo chega
+// atrasada, entrando rápido pela diagonal, faz a curva e freia derrapando no meio. Depois, 4 atos (tempos em
 // segundos contados a partir do fim do voo, ver LINHA_DO_TEMPO):
 //  1. raios elétricos saem das bordas da tela e atingem o símbolo lá no fundo
 //  2. o símbolo, eletrificado, gira e vem para perto enquanto se desenha (arcos no anel)
@@ -11,8 +11,8 @@ import { useEffect, useRef, useState } from 'react'
 // raio acompanhe exatamente o anel do símbolo em perspectiva.
 // Só roda quando o index.html marca <html data-intro> (sempre que a página carrega,
 // exceto com movimento reduzido).
-const VOO = 2.4 // duração do voo da logo até o meio (igual a --voo no CSS)
-const CHEGADA = 2.05 // quando a logo para no meio (o resto do voo é o balanço da freada)
+const VOO = 2.45 // duração do voo da logo até o meio (igual a --voo no CSS)
+const CHEGADA = 2.0 // quando a logo para no meio (o resto do voo é o balanço da freada)
 const DURACAO = 3900 + VOO * 1000
 const CAMADAS = 10 // espessura do símbolo (fatias empilhadas no eixo Z)
 const PERSPECTIVA = 900 // igual ao perspective de .intro-lente
@@ -65,30 +65,65 @@ function pose(t) {
   return { z: 250 * mola * Math.cos(14 * s), a: 6 * mola * Math.sin(16 * s), b: 360, c: -1080 }
 }
 
-// Pose durante o voo: a logo é jogada como uma moeda em pé, de trás da câmera. Começa
-// enorme (quase encostando na lente), gira de ponta a ponta (em volta do eixo horizontal)
-// enquanto faz um arco no ar e se afasta, e para em pé no meio da tela. O caminho é
-// calculado em pixels da tela e convertido para o deslocamento 3D que cai naquele ponto.
-// Termina exatamente na pose inicial do ato 1 (centro, z -900, inclinada 15°).
-const GIROS_MOEDA = 4
+// Pose durante o voo: a tela fica vazia por um instante (ESPERA) e a logo chega atrasada:
+// entra voando rápido pela diagonal, de fora da tela, deitada como uma prancha voadora,
+// passa do ponto, faz a curva de volta e freia derrapando no meio. O caminho é uma curva
+// suave (Catmull-Rom) por pontos da tela, convertida para o deslocamento 3D que cai
+// naquele ponto. Termina exatamente na pose inicial do ato 1 (centro, z -900, inclinada 15°).
+const ESPERA = 0.4
+const CAMINHO_VOO = [
+  [-0.78, 0.55], // fora da tela, canto de baixo à esquerda
+  [-0.22, 0.1],
+  [0.3, -0.2], // passou do ponto
+  [0.44, 0.04], // curva de volta
+  [0.2, 0.14],
+  [0, 0], // centro
+]
+function pontoDoCaminho(u, w, h) {
+  const P = CAMINHO_VOO
+  const n = P.length - 1
+  const x = limitar(u) * n
+  const i = Math.min(n - 1, Math.floor(x))
+  const f = x - i
+  const p0 = P[Math.max(0, i - 1)]
+  const p1 = P[i]
+  const p2 = P[i + 1]
+  const p3 = P[Math.min(n, i + 2)]
+  const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * f + (2 * a - 5 * b + 4 * c - d) * f * f + (-a + 3 * b - 3 * c + d) * f ** 3)
+  return [cr(p0[0], p1[0], p2[0], p3[0]) * w, cr(p0[1], p1[1], p2[1], p3[1]) * h]
+}
 function poseVoo(t, w, h) {
-  const k = limitar(t / CHEGADA)
-  const u = 1 - (1 - k) ** 2 // sai rápido da mão e vai perdendo força
-  const z = misturar(720, -900, u)
+  const uEm = (tt) => {
+    const k = limitar((tt - ESPERA) / (CHEGADA - ESPERA))
+    return 1 - (1 - k) ** 2.2 // entra com tudo e freia forte no fim
+  }
+  const u = uEm(t)
+  const [sx, sy] = pontoDoCaminho(u, w, h)
+  // Inclina para dentro da curva conforme a velocidade com que muda de direção
+  const dt = 0.03
+  const a0 = pontoDoCaminho(uEm(t - dt), w, h)
+  const a1 = pontoDoCaminho(uEm(t - 2 * dt), w, h)
+  const rumo = Math.atan2(sy - a0[1], sx - a0[0])
+  const rumoAntes = Math.atan2(a0[1] - a1[1], a0[0] - a1[0])
+  let curva = rumo - rumoAntes
+  if (curva > Math.PI) curva -= Math.PI * 2
+  if (curva < -Math.PI) curva += Math.PI * 2
+  const parado = Math.hypot(sx - a0[0], sy - a0[1]) < 0.5
+  const z = misturar(-650, -900, u)
   const escala = PERSPECTIVA / (PERSPECTIVA - z)
-  // Arco do arremesso: sai de baixo, sobe e desce até o centro
-  const sx = misturar(0.1, 0, u) * w
-  const sy = misturar(0.38, 0, u) * h - 4 * 0.2 * h * u * (1 - u)
-  // Freada: balança como uma moeda que assenta
+  // Freada: empina para trás ao derrapar, depois endireita para a pose do ato 1 e balança
+  const freando = limitar((u - 0.85) / 0.15) * (1 - limitar((t - CHEGADA) / 0.3))
   const s = Math.max(0, t - CHEGADA)
-  const balanco = Math.exp(-7 * s) * Math.sin(17 * s)
+  const endireita = entraESai(limitar(s / (VOO - CHEGADA)))
+  const balanco = Math.exp(-8 * s) * Math.sin(19 * s)
+  const flutua = Math.sin(t * 9) * 5 * (1 - endireita)
   return {
     x: sx / escala,
-    y: sy / escala,
+    y: (sy + flutua) / escala + balanco * 8,
     z,
-    a: 15 + 360 * GIROS_MOEDA * (1 - u) + balanco * 18, // de ponta a ponta
-    b: 14 * Math.sin(t * 5) * (1 - u) + balanco * 6, // leve bamboleio
-    c: -8 * (1 - u),
+    a: misturar(62 + freando * 14, 15, endireita) + balanco * 12, // deitada (vista de cima)
+    b: parado ? 0 : limitar((curva / dt) * 4, -40, 40) * (1 - endireita), // inclina na curva
+    c: 360 * u, // gira uma volta enquanto voa (360° = 0°)
   }
 }
 
@@ -400,8 +435,9 @@ function useRaios(atras, frente, lente, cena) {
         }
       }
       // Fagulhas que se soltam enquanto voa
-      if (t < CHEGADA && escala < 2.5) {
-        for (let i = 0; i < 2; i++) {
+      if (t > ESPERA && t < CHEGADA + 0.1 && escala < 2.5) {
+        const freada = t > CHEGADA - 0.45 ? 4 : 2 // derrapando solta mais faísca
+        for (let i = 0; i < freada; i++) {
           const ang = Math.random() * Math.PI * 2
           const v = 60 + Math.random() * 160
           fagulhas.push({ x: centro[0], y: centro[1], vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, vida: 1 })

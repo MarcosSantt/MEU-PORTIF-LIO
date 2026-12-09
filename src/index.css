@@ -268,8 +268,8 @@ dialog::backdrop {
 }
 
 /* ---------------------------------------------------------------------------
-   Abertura com a logo (ver components/Intro.jsx), ~6,3s
-   Primeiro o voo (--voo, 2,4s): a logo é jogada de trás da câmera como uma moeda e para no meio.
+   Abertura com a logo (ver components/Intro.jsx), ~6,4s
+   Primeiro o voo (--voo, 2,45s): a logo chega atrasada pela diagonal e freia derrapando no meio.
    Os tempos abaixo contam a partir do fim do voo:
    0.00–0.85s  raios saem das bordas e atingem o símbolo lá no fundo
    0.85–2.00s  giram o símbolo trazendo-o para perto; ele se desenha
@@ -279,7 +279,7 @@ dialog::backdrop {
    O giro do símbolo (transform de .intro-giro) é calculado no JS.
    --------------------------------------------------------------------------- */
 [data-intro] {
-  --voo: 2.4s; /* igual a VOO em Intro.jsx */
+  --voo: 2.45s; /* igual a VOO em Intro.jsx */
   --intro: calc(3.25s + var(--voo));
 }
 .intro-rodando,
