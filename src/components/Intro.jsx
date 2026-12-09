@@ -368,7 +368,6 @@ function useRaios(atras, frente, lente, cena) {
     const grossura = Math.max(8, Math.min(14, Math.min(w, h) / 60))
     // Uma descarga grossa vinda do lado direito da tela, como se alguém fora de cena
     // estivesse carregando a logo com toda a força
-    const larguraFeixe = Math.max(20, Math.min(64, Math.min(w, h) * 0.065))
     const sementeFeixe = Math.floor(Math.random() * 1e6)
     // Sementes da descarga (raios curtos que saem da logo depois do disparo)
     const raios = Array.from({ length: total }, () => ({ semente: Math.floor(Math.random() * 1e6) }))
@@ -399,6 +398,9 @@ function useRaios(atras, frente, lente, cena) {
         // Ato 1: a descarga "viaja" da borda até a logo
         const alcance = t < L.agarra ? saida(limitar(t / (L.agarra - 0.1))) : 1
         // A largura cresce na entrada e pulsa com a carga
+        // Largura proporcional à logo (quase o diâmetro do anel), como na referência:
+        // fica grosso em qualquer tela, inclusive no celular
+        const larguraFeixe = raio * (PERSPECTIVA / (PERSPECTIVA - p.z)) * 1.9
         const larguraAgora = larguraFeixe * (0.55 + 0.45 * limitar(t / L.agarra))
         const caminho = desenharDescarga(ctxF, base, alvo, larguraAgora, rnd, alcance, cores, carga)
         // Faíscas finas soltando da descarga (textura de energia)
@@ -420,7 +422,7 @@ function useRaios(atras, frente, lente, cena) {
           const sentido = rnd() < 0.5 ? 1 : -1
           const fim = noAnel(local + sentido * (0.5 + rnd() * 0.7))
           desenharRaio(ctxF, zigueZague(alvo, fim, grossura * 0.45, rnd, 1, 0), cores, carga * 0.9, rnd)
-          faisca(ctxF, alvo[0], alvo[1], larguraFeixe * 1.4 * carga, cores, 0.9)
+          faisca(ctxF, alvo[0], alvo[1], raio * (PERSPECTIVA / (PERSPECTIVA - p.z)) * 2.6 * carga, cores, 0.9)
         }
       } else if (t < L.recolhe) {
         // Descarga: raios curtos saindo do símbolo para fora, sumindo rápido
