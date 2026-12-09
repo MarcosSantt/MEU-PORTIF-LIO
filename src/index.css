@@ -527,3 +527,49 @@ dialog::backdrop {
     transition: none;
   }
 }
+
+/* Marcos no canto da tela enquanto a pessoa olha o portfólio (ver components/Personagem.jsx).
+   Entra quando a abertura termina. As imagens ficam ancoradas no canto de baixo à direita;
+   a cena do robô é mais larga e cresce para a esquerda. */
+.personagem {
+  position: fixed;
+  right: clamp(2px, 1.5vw, 24px);
+  bottom: 0;
+  height: clamp(130px, 26vh, 250px);
+  width: 0;
+  z-index: 40;
+  pointer-events: none;
+  animation: personagem-chega 0.9s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--intro, 0s) + 0.1s) both;
+}
+.personagem-img {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 0.25));
+  transition: opacity 0.25s ease;
+}
+.personagem-oculto {
+  opacity: 0;
+}
+.personagem-robo {
+  animation: personagem-aparece 0.25s ease both;
+}
+@keyframes personagem-chega {
+  from {
+    opacity: 0;
+    transform: translateY(40%);
+  }
+}
+@keyframes personagem-aparece {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 640px) {
+  .personagem {
+    height: 118px;
+  }
+}
